@@ -696,10 +696,10 @@ class Handler(BaseHTTPRequestHandler):
         expected = "http://127.0.0.1:" + str(self.server.server_port)
         return origin == expected and self.headers.get("X-Conflux-Token") == TOKEN
 
-    def read_json(self):
+    def read_json(self, limit=8192):
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 1 <= length <= 8192:
+            if not 1 <= length <= limit:
                 return None
             data = json.loads(self.rfile.read(length))
             return data if isinstance(data, dict) else None
@@ -807,10 +807,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(403, {"error": "Use the local Portal or its existing private owner connection."})
             if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
                 return self.respond(400, {"error": "Expected JSON."})
-            body = self.read_json()
+            if route in ("/api/owner-catalog/import","/api/owner-catalog/import-github","/api/owner-catalog/progress") and not (self.is_local_update_client() and self.authorized()):
+                return self.respond(403, {"error":"Owner setup and progress are local only."})
+            body = self.read_json(owner_catalog.MAX_CATALOG if route=="/api/owner-catalog/import" else 8192)
             if body is None:
                 return self.respond(400, {"error": "Invalid request."})
             try:
+                if route == "/api/owner-catalog/import-github" and set(body)=={"repo","commit"}:
+                    return self.respond(200,{"entries":owner_catalog.import_github_catalog(body["repo"],body["commit"])})
+                if route == "/api/owner-catalog/import":
+                    return self.respond(200, {"entries":owner_catalog.install_manifest_bytes(json.dumps(body).encode("utf-8"))})
+                if route == "/api/owner-catalog/progress" and set(body)=={"id","phase"} and isinstance(body["id"],str) and isinstance(body["phase"],str):
+                    return self.respond(200,owner_catalog.mark(body["id"],body["phase"]))
                 if route == "/api/owner-catalog/list" and not body:
                     return self.respond(200, owner_catalog.public_entries())
                 if set(body) == {"id"} and isinstance(body["id"], str):

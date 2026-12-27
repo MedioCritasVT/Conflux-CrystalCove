@@ -1,4 +1,5 @@
 """Owner-local package catalog; no embedded private routes or auto-execution."""
+import base64
 import hashlib
 import json
 import os
@@ -94,17 +95,46 @@ def load(path=None):
 
 def install_manifest(source,dest=None):
     dest=dest or config_path()
-    data=Path(source).read_bytes()
+    return install_manifest_bytes(Path(source).read_bytes(),dest)
+
+def install_manifest_bytes(data,dest=None):
+    dest=dest or config_path()
     if len(data)>MAX_CATALOG: raise CatalogError("Catalog too large.")
-    entries=validate(json.loads(data))
+    try: entries=validate(json.loads(data))
+    except (ValueError,TypeError) as exc: raise CatalogError("Owner catalog invalid.") from exc
     dest.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     if dest.is_symlink(): raise CatalogError("Linked catalog refused.")
     if dest.exists():
-        if dest.read_bytes()==data and not stat.S_IMODE(dest.stat().st_mode)&0o077: return len(entries)
+        load(dest)
+        if dest.read_bytes()==data: return len(entries)
         raise CatalogError("Existing catalog differs. Keep it; use a deliberate owner update.")
     fd=os.open(dest,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,"wb") as f: f.write(data)
     return len(entries)
+
+def import_github_catalog(repo,commit):
+    """Explicit owner-selected private repo; no arbitrary URL or shell."""
+    if not isinstance(repo,str) or not REPO.fullmatch(repo) or not isinstance(commit,str) or not SHA.fullmatch(commit):
+        raise CatalogError("Enter your authorized owner/repository and full 40-character commit.")
+    if not shutil.which("gh"):
+        raise CatalogError("Install GitHub CLI and authorize your own account first.")
+    if config_path().exists() or config_path().is_symlink():
+        raise CatalogError("Existing catalog preserved; deliberate replacement is a separate owner action.")
+    try:
+        if run(["gh","api","repos/"+repo,"--jq",".private"],timeout=30)!="true":
+            raise CatalogError("Selected catalog repository must be private.")
+        result=json.loads(run(["gh","api","repos/"+repo+"/contents/owner-catalog.json?ref="+commit],timeout=60))
+    except (CatalogError,ValueError,OSError) as exc:
+        raise CatalogError("Catalog access denied or unavailable. Authorize your own GitHub account and verify its permission, repository and commit.") from exc
+    try:
+        if result.get("encoding")!="base64" or not isinstance(result.get("size"),int) or not 0<result["size"]<=MAX_CATALOG:
+            raise ValueError()
+        data=base64.b64decode("".join(result["content"].split()),validate=True)
+        if len(data)!=result["size"] or hashlib.sha1(b"blob "+str(len(data)).encode()+b"\0"+data).hexdigest()!=result.get("sha"):
+            raise ValueError()
+    except (KeyError,TypeError,ValueError) as exc:
+        raise CatalogError("Pinned catalog file was not valid GitHub content.") from exc
+    return install_manifest_bytes(data)
 
 def digest(path):
     h=hashlib.sha256()
@@ -171,7 +201,19 @@ def _prepare(e):
             else:
                 route="repos/"+e["repo"]+"/contents/"+quote(e["path"],safe="/")+"?ref="+e["commit"]
                 cmd=["gh","api",route,"-H","Accept: application/vnd.github.raw+json"]
-            with destfile.open("xb") as f: run(cmd,output=f)
+            if e["kind"]=="file" and e["bytes"]<=1024*1024:
+                # Small GitHub Contents API files have a documented base64
+                # representation; avoid raw-media negotiation ambiguity.
+                try:
+                    response=json.loads(run(["gh","api",route],timeout=60))
+                    if response.get("encoding")!="base64" or response.get("size")!=e["bytes"]:
+                        raise ValueError("unexpected contents response")
+                    payload=base64.b64decode("".join(response["content"].split()),validate=True)
+                    with destfile.open("xb") as f: f.write(payload)
+                except (KeyError,TypeError,ValueError) as exc:
+                    raise CatalogError("GitHub returned no valid file content; check the pinned file and authorization.") from exc
+            else:
+                with destfile.open("xb") as f: run(cmd,output=f)
         if not local_verify(e,staging): raise CatalogError("Downloaded files failed revision/checksum validation.")
         if dest.exists() or dest.is_symlink(): raise CatalogError("Another copy appeared; no overwrite.")
         staging.rename(dest)
@@ -181,18 +223,82 @@ def _prepare(e):
 
 LOCK=threading.Lock()
 JOBS={}
+def receipt_path():
+    return download_root().parent/"package-progress.json"
+
+def progress():
+    p=receipt_path()
+    if not p.exists(): return {}
+    info=p.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or stat.S_IMODE(info.st_mode)&0o077 or info.st_size>MAX_CATALOG:
+        raise CatalogError("Package progress must be a private regular file.")
+    try:
+        data=json.loads(p.read_text())
+        if not isinstance(data,dict): raise ValueError()
+        return data
+    except (OSError,ValueError) as exc: raise CatalogError("Package progress invalid; existing file preserved.") from exc
+
+def save_progress(data):
+    p=receipt_path()
+    p.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+    if p.is_symlink(): raise CatalogError("Linked progress refused.")
+    fd,name=tempfile.mkstemp(prefix=".progress-",dir=p.parent)
+    try:
+        with os.fdopen(fd,"w") as f: json.dump(data,f,sort_keys=True); f.flush(); os.fsync(f.fileno())
+        os.replace(name,p)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+def mark(sid,phase):
+    e=load().get(sid)
+    if not e or e["kind"]=="reference" or phase not in ("installed","configured","launched","reset"):
+        raise CatalogError("Invalid progress choice.")
+    with LOCK:
+        data=progress()
+        old=data.get(sid,{})
+        phases=["installed","configured","launched"]
+        if phase=="reset":
+            data.pop(sid,None)
+        else:
+            if old.get("commit")!=e["commit"]: old={}
+            if phase!="installed" and not old.get("installed"): raise CatalogError("Mark install complete first.")
+            if phase=="installed" and not local_verify(e,package_dir(e)):
+                raise CatalogError("Verify the exact downloaded package first.")
+            old=dict(old,commit=e["commit"])
+            old[phase]=True
+            data[sid]=old
+        save_progress(data)
+    return {"recorded":phase,"owner_attested":True}
+
+def setup_status():
+    tools_ready=bool(shutil.which("git") and shutil.which("gh"))
+    authorized=False
+    if tools_ready:
+        try:
+            result=subprocess.run(["gh","auth","status","--hostname","github.com"],env=dict(os.environ,GH_PROMPT_DISABLED="1"),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=8)
+            authorized=result.returncode==0
+        except (OSError,subprocess.TimeoutExpired): pass
+    return {"tools_ready":tools_ready,"github_authorized":authorized}
+
 def public_entries():
     entries=load()
     with LOCK:
         jobs={k:dict(v) for k,v in JOBS.items()}
-    # Do not send private repo/project routes or credentials to the UI;
-    # only owner-local labels, dependency instructions and version pins.
+        receipts=progress()
     data=[]
     for e in entries.values():
         item={k:e[k] for k in ("id","name","group","purpose","status","target","dependencies","instructions","kind")}
-        item["version"]=e.get("commit","")[:12]; item["job"]=jobs.get(e["id"],{"state":"idle"})
+        item["version"]=e.get("commit","")[:12]
+        item["job"]=jobs.get(e["id"],{"state":"idle"})
+        item["progress"]={}
+        if e["kind"]!="reference":
+            r=receipts.get(e["id"],{})
+            if isinstance(r,dict) and r.get("commit")==e["commit"]:
+                item["progress"]={k:r[k] is True for k in ("installed","configured","launched") if k in r}
+            if item["job"]["state"]=="idle" and package_dir(e).exists():
+                item["job"]={"state":"present","directory":str(package_dir(e))}
         data.append(item)
-    return {"configured":bool(entries),"entries":data,"groups":list(GROUPS),"tools_ready":bool(shutil.which("git") and shutil.which("gh"))}
+    return {"configured":bool(entries),"entries":data,"groups":list(GROUPS),**setup_status()}
 
 def start(sid):
     e=load().get(sid)
@@ -209,7 +315,9 @@ def start(sid):
 
 def guide(sid):
     e=load().get(sid)
-    if not e or e["kind"]!="git": raise CatalogError("No local guide.")
+    if not e: raise CatalogError("Unknown package.")
+    if e["kind"]!="git":
+        return {"text":"Target: "+e["target"]+"\nPrerequisites:\n- "+"\n- ".join(e["dependencies"])+"\n\n"+e["instructions"],"source":"catalog"}
     dest=package_dir(e)
     if not local_verify(e,dest): raise CatalogError("Confirm the pinned download first.")
     path=dest/e.get("readme","README.md")
