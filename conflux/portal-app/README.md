@@ -421,3 +421,21 @@ Test locally using `python3 -m unittest test_portal.py -v`. The repository also 
 ## Migration Utility (0.1 preview)
 
 Open **Applications → Migration Utility**. The same `apps/migration.html` file can be saved and opened directly without Portal. Select a public GitHub repository and resolve its exact reference commit, or select a GitHub source ZIP for private/offline use. Select an equivalent local directory; preview added, modified and missing paths. Export a verified differential ZIP to the browser download location. Import verifies the baseline fingerprint and every payload digest, then downloads a reconstructed ZIP for extraction into a fresh directory; it never overwrites a live installation. No credentials or selected local file bytes are sent to GitHub. Optional deletion markers default off. Git metadata and previous generated backup archives are excluded; other selected files, including secrets and caches, may be present in a plaintext backup. Preview limit: 128 MiB per tree and 12,000 files. No Git history, executable-mode, symlink, LFS, empty directory or consistent live database restoration; close apps and review extracted results. Public archive CORS/network failures can be handled with manual source ZIP selection. This is a generic byte-level pilot, not acceptance of application-specific migration adapters.
+
+## Owner-local Conflux Packages desk
+
+The desktop Portal's **Updates & Setup** page includes a separate private package desk directly below the update controls. The public source does not contain an owner's catalog. For a fresh installation, clone the authorized Portal revision, install the existing desktop launcher with python3 install_desktop_launcher.py, and configure an explicitly supplied private owner catalog with python3 package_catalog_setup.py /path/to/owner-catalog.json. It is saved mode 0600 in the owner’s local Portal config; an existing different catalog is preserved. Do not publish the catalog in public Git. Git and authenticated GitHub CLI are required for owner-private downloads; authenticate normally using your own account. No token or personal endpoint is embedded. The existing private Tailscale owner identity can view the desk without a new account login; paired updater-only browsers do not gain catalog access. Select one item, download its exact pinned snapshot or checksum-verified binary into a separate per-version directory, read the guide, and choose whether to run the package installer. It never starts an installer, model or service automatically. The download runs on the Portal host, not the viewing browser; transfer native/APK packages to your chosen device manually. Existing Media Services are unchanged.
+
+
+### First installation on an existing Linux desktop or VM
+
+Use the approved CrystalCove install branch in a new directory, keeping any existing checkout untouched. No new OS image or other packages are needed for the Portal itself:
+
+    git clone --single-branch --branch install/portal-owner-catalog https://github.com/MedioCritasVT/CrystalCove.git Conflux-Portal
+    cd Conflux-Portal/conflux/portal-app
+    python3 install_owner_portal.py --check
+    python3 install_owner_portal.py
+
+Choose **Conflux Portal** from the desktop application menu or run python3 portal_desktop.py explicitly. The local Portal uses 127.0.0.1:8765; existing applications are not started. For an owner who has been separately provided an authorized catalog, use python3 install_owner_portal.py --owner-catalog /absolute/path/to/owner-catalog.json instead. Leave this private file out of public repositories and distributable ISO images; a recipient configures their own catalog/credentials using the owner-local setup. GitHub CLI authorization is a separate owner step for private package downloads, not a prerequisite for opening Portal. If the package downloader finds an existing different copy, it refuses to overwrite it. Existing launcher or config conflicts likewise stop the installer.
+
+The accepted feature patch was tested against the owner’s installed Home Portal and the current public main before publication; no native OS, private data, Media Services, or public static docs are included in the patch.

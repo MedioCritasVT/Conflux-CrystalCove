@@ -18,6 +18,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import game_locator
+import owner_catalog
 import update_pairing
 import discovery_index
 import sqlite3
@@ -465,6 +466,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(403, {"error": "Read the directory configuration on this computer."})
             url = tailscale_media.portal_directory_url(self.server.server_port) if tailscale_media else None
             return self.respond(200, {"url": url})
+        if route == "/owner-catalog.js":
+            return self.serve_file(ROOT / "owner_catalog.js", "application/javascript; charset=utf-8")
         if route == "/service-setup.js":
             return self.serve_file(ROOT / "service_setup.js",
                                    "text/javascript; charset=utf-8")
@@ -678,6 +681,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(409, {"error": "Could not revoke the browser approval."})
         return self.respond(200, {"revoked": True})
 
+    def owner_catalog_authorized(self):
+        # No updater token or paired-updater credential grants broader catalog
+        # privileges. Existing authenticated Tailscale owner identity + local
+        # proxy binding + exact same origin are required for the remote desk.
+        if self.is_local_update_client() and self.authorized():
+            return True
+        host = self.private_update_host()
+        return bool(host and self.tailscale_owner() and
+                    self.headers.get_all("Origin") == ["https://" + host])
+
     def authorized(self):
         origin = self.headers.get("Origin", "")
         expected = "http://127.0.0.1:" + str(self.server.server_port)
@@ -789,6 +802,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         route = urlsplit(self.path).path
+        if route.startswith("/api/owner-catalog/"):
+            if not self.owner_catalog_authorized():
+                return self.respond(403, {"error": "Use the local Portal or its existing private owner connection."})
+            if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+                return self.respond(400, {"error": "Expected JSON."})
+            body = self.read_json()
+            if body is None:
+                return self.respond(400, {"error": "Invalid request."})
+            try:
+                if route == "/api/owner-catalog/list" and not body:
+                    return self.respond(200, owner_catalog.public_entries())
+                if set(body) == {"id"} and isinstance(body["id"], str):
+                    if route == "/api/owner-catalog/download":
+                        return self.respond(202, owner_catalog.start(body["id"]))
+                    if route == "/api/owner-catalog/guide":
+                        return self.respond(200, owner_catalog.guide(body["id"]))
+                return self.respond(404, {"error": "Unknown catalog request."})
+            except owner_catalog.CatalogError as error:
+                return self.respond(409, {"error": str(error)})
         if route in {"/api/updates/pair", "/api/updates/pair/code", "/api/updates/pair/revoke"}:
             return self.update_browser_pairing(route)
         if route.startswith("/api/discovery/"):

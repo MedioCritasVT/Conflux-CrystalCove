@@ -902,6 +902,15 @@ body[data-view="tour"]{--ambient:var(--blue);--ambient2:var(--violet)}
   <p id="updates-details" class="theme-note">Your local notes and other uncommitted work are never reset, stashed, or deleted. Git will refuse any update that would overwrite them.</p>
   <p class="theme-note">If you're previewing a development branch, Update can safely switch to main first. If Git cannot switch without affecting your edits, it stops and tells you why.</p>
 </div>
+<section id="owner-packages" class="download-panel" aria-labelledby="owner-catalog-title">
+  <div><div><div class="eyebrow">Owner-local · Choose only what you need</div><h3 id="owner-catalog-title">Conflux Packages</h3><p class="lead">Your installation desk. Select an individual project to see its prerequisites, exact version and installation guide. Downloads are private, verified, and staged separately; nothing starts automatically.</p></div></div>
+  <div class="owner-catalog-controls">
+    <p id="owner-catalog-status" role="status" aria-live="polite">Open this desk on the local Portal to load your owner catalog.</p>
+    <button id="owner-catalog-refresh" class="action secondary" type="button">Refresh package desk</button>
+    <label for="owner-catalog-filter">Find a project</label> <input id="owner-catalog-filter" type="search" placeholder="Name or purpose" autocomplete="off">
+  </div>
+  <div id="owner-catalog-list"></div>
+</section>
 <details class="download-panel" id="tailscale-pair-browser" hidden>
   <summary>Pair this browser</summary>
   <p>Paste a one-time code from <strong>Create approval code</strong> on the host or a signed-in owner browser. No account email is required here. A paired browser can update Portal only.</p>
@@ -1083,4 +1092,4 @@ body[data-view="tour"]{--ambient:var(--blue);--ambient2:var(--violet)}
   </div>
   <p class="theme-note">Your browser may choose how windows open. Ctrl-click and middle-click keep their normal behavior.</p>
 </dialog>
-<script src="/app.js"></script><script src="/discovery.js"></script><script src="/node_atlas.js"></script><script src="/workflow_instrument.js"></script><script src="/theme_studio.js"></script><script src="/portal_bridge.js"></script><script src="/portal_codex.js"></script><script src="/pull_desk.js"></script><script src="/music.js"></script><script src="/readme.js"></script><script src="/link_choice.js"></script><script src="/soundstage.js"></script><script src="/video_tour.js"></script><script src="/service-setup.js"></script></body></html>
+<script src="/app.js"></script><script src="/discovery.js"></script><script src="/node_atlas.js"></script><script src="/workflow_instrument.js"></script><script src="/theme_studio.js"></script><script src="/portal_bridge.js"></script><script src="/portal_codex.js"></script><script src="/pull_desk.js"></script><script src="/music.js"></script><script src="/readme.js"></script><script src="/link_choice.js"></script><script src="/soundstage.js"></script><script src="/video_tour.js"></script><script src="/service-setup.js"></script><script src="/owner-catalog.js"></script></body></html>
